@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>📈 Stock Dashboard Pro</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #0f172a;
+    color: #e5e7eb;
+    margin: 0;
+    padding: 10px;
+}
+h1 {
+    text-align: center;
+    margin-bottom: 5px;
+}
+#updateTime {
+    text-align: center;
+    font-size: 14px;
+    color: #94a3b8;
+    margin-bottom: 10px;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+}
+th, td {
+    padding: 10px;
+    text-align: center;
+    border-bottom: 1px solid #334155;
+}
+th {
+    background: #1e293b;
+}
+tr:hover {
+    background: #1e293b;
+}
+.up {
+    color: #ef4444;
+}
+.down {
+    color: #22c55e;
+}
+canvas {
+    max-width: 100%;
+    margin-top: 15px;
+}
+.error {
+    color: #f87171;
+    text-align: center;
+    margin-top: 10px;
+}
+@media (max-width: 600px) {
+    th, td {
+        font-size: 14px;
+        padding: 6px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<h1>📊 股票即時監控看板</h1>
+<div id="updateTime">Last update: --</div>
+
+<table>
+<thead>
+<tr>
+    <th>代號</th>
+    <th>價格</th>
+    <th>漲跌</th>
+</tr>
+</thead>
+<tbody id="tableBody">
+<tr><td colspan="3">載入中...</td></tr>
+</tbody>
+</table>
+
+<canvas id="priceChart"></canvas>
+<div id="error" class="error"></div>
+
+<script>
+// ====================== 設定區 ======================
+const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSOP-44c7xfqxWn_cSmfLG0JdA4iNwekDuucSM7LpkhJh2RlR1tO8wTxVidauqeZx-DQJAr3hUy0RwM/pub?gid=0&single=true&output=csv";
+const UPDATE_INTERVAL = 60000;
+// ==================================================
+
+let priceHistory = JSON.parse(localStorage.getItem('priceHistory') || '{}');
+let lastPrices = JSON.parse(localStorage.getItem('lastPrices') || '{}');
+let chart;
+
+// 通知權限
+if ("Notification" in window && Notification.permission !== "granted") {
+    Notification.requestPermission();
+}
+
+async function fetchData() {
+    const table = document.getElementById('tableBody');
+    const errorDiv = document.getElementById('error');
+    try {
+        if (SHEET_CSV_URL.includes('PASTE_YOUR')) {
+            throw new Error('尚未設定 Google Sheet CSV 連結');
+        }
+
+        const res = await fetch(SHEET_CSV_URL, { cache: "no-store" });
+        if (!res.ok) throw new Error('CSV 讀取失敗');
+
+        const text = await res.text();
+        const rows = text.trim().split('\n').slice(1);
+
+        table.innerHTML = '';
+        const labels = [];
+        const prices = [];
+
+        rows.forEach(row => {
+            const [symbol, priceStr] = row.split(',');
+            const price = parseFloat(priceStr);
+            if (!symbol || isNaN(price)) return;
+
+            const last = lastPrices[symbol];
+            let diff = last !== undefined ? price - last : 0;
+
+            const diffClass = diff > 0 ? 'up' : diff < 0 ? 'down' : '';
+            const diffText = diff === 0 ? '-' : diff.toFixed(2);
+
+            table.innerHTML += `
+                <tr>
+                    <td>${symbol}</td>
+                    <td>${price}</td>
+                    <td class="${diffClass}">${diffText}</td>
+                </tr>
+            `;
+
+            // 通知
+            if (last !== undefined && diff !== 0 && Notification.permission === "granted") {
+                new Notification(`${symbol} 價格變動`, {
+                    body: `從 ${last} → ${price}`
+                });
+            }
+
+            // 紀錄歷史
+            priceHistory[symbol] = priceHistory[symbol] || [];
+            priceHistory[symbol].push(price);
+            if (priceHistory[symbol].length > 20) {
+                priceHistory[symbol].shift();
+            }
+
+            labels.push(symbol);
+            prices.push(price);
+            lastPrices[symbol] = price;
+        });
+
+        localStorage.setItem('lastPrices', JSON.stringify(lastPrices));
+        localStorage.setItem('priceHistory', JSON.stringify(priceHistory));
+
+        drawChart(labels, prices);
+        document.getElementById('updateTime').textContent =
+            'Last update: ' + new Date().toLocaleTimeString();
+
+    } catch (err) {
+        errorDiv.textContent = err.message;
+        console.error(err);
+    }
+}
+
+function drawChart(labels, prices) {
+    const ctx = document.getElementById('priceChart');
+    if (chart) chart.destroy();
+
+    chart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [{
+                label: '最新價格',
+                data: prices,
+                backgroundColor: '#38bdf8'
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: {
+                legend: { display: false }
+            }
+        }
+    });
+}
+
+fetchData();
+setInterval(fetchData, UPDATE_INTERVAL);
+</script>
+
+</body>
+</html>
